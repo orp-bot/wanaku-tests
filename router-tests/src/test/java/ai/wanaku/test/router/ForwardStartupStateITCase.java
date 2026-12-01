@@ -17,6 +17,8 @@ import ai.wanaku.test.managers.MockMcpServerManager;
 import ai.wanaku.test.managers.WanakuServerManager;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -183,6 +185,64 @@ class ForwardStartupStateITCase {
                 .isEqualTo(404);
         assertThat(names(data(request("GET", FORWARDS, null)))).containsExactly(API_FORWARD);
         assertThat(toolsOf(STATIC_FORWARD)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Failed startup discovery drops stale inventory from older snapshots")
+    void shouldRestoreOnlyOwnedDisabledToolsWhenUpstreamIsOffline() throws Exception {
+        server.stopPreservingState();
+        upstream.stop();
+
+        Path registryFile = server.getPersistDirectory().resolve("registry.json");
+        JsonNode snapshot = mapper.readTree(Files.readString(registryFile));
+        ObjectNode savedForward = (ObjectNode) snapshot.path("forwards").get(0);
+        savedForward.remove(List.of("static", "statusMessage"));
+        savedForward.put("available", true);
+
+        ArrayNode savedTools = (ArrayNode) snapshot.path("tools");
+        ObjectNode disabledTool = (ObjectNode) savedTools.get(0);
+        savedTools.add(disabledTool.deepCopy().put("name", "stale-enabled").put("enabled", true));
+        savedTools.add(disabledTool.deepCopy().put("name", "orphan-disabled").put("forwardId", "removed-forward"));
+        savedTools.add(
+                disabledTool.deepCopy().put("name", "wrong-namespace-disabled").put("namespace", STATIC_NAMESPACE));
+        mapper.writeValue(registryFile.toFile(), snapshot);
+
+        Files.writeString(server.getWanakuConfigFile(), "{}");
+        server.start("forward-startup-state-offline");
+
+        JsonNode restored = forward(API_FORWARD);
+        assertThat(restored.get("static")).isEqualTo(mapper.getNodeFactory().booleanNode(false));
+        assertThat(restored.get("available")).isEqualTo(mapper.getNodeFactory().booleanNode(false));
+        assertThat(restored.path("statusMessage").asText("")).isNotBlank();
+        HttpResponse<String> response = request("GET", "/api/v1/tools", null);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        assertThat(data(response)).singleElement().satisfies(tool -> {
+            assertThat(tool.path("name").asText()).isEqualTo(DISABLED_TOOL);
+            assertThat(tool.path("forwardId").asText()).isEqualTo(API_FORWARD);
+            assertThat(tool.path("enabled").asBoolean(true)).isFalse();
+        });
+    }
+
+    @Test
+    @DisplayName("A replacement of a static forward lasts only until restart")
+    void shouldRestoreYamlDefinitionAfterReplacingStaticForward() throws Exception {
+        String replacementNamespace = "replacement-ns";
+        assertSuccess(request("POST", "/api/v1/namespaces", Map.of("name", replacementNamespace)));
+        assertSuccess(request(
+                "POST",
+                FORWARDS + "?replace=true",
+                Map.of("name", STATIC_FORWARD, "address", upstream.getMcpUrl(), "namespace", replacementNamespace)));
+        JsonNode replacement = forward(STATIC_FORWARD);
+        assertThat(replacement.path("namespace").asText()).isEqualTo(replacementNamespace);
+        assertThat(replacement.path("static").asBoolean()).isTrue();
+
+        server.stopPreservingState();
+        server.start("forward-startup-state-replacement");
+
+        JsonNode restored = forward(STATIC_FORWARD);
+        assertThat(restored.path("static").asBoolean()).isTrue();
+        assertThat(restored.path("namespace").asText()).isEqualTo(STATIC_NAMESPACE);
+        assertThat(restored.path("available").asBoolean()).isTrue();
     }
 
     private JsonNode forward(String name) throws Exception {

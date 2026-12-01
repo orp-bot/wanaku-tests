@@ -953,12 +953,11 @@ wanaku forwards list --host "${WANAKU_SERVER_URL}" --no-auth --plain \
 
 ### Test 6.2: Forwards survive a restart
 
-No automated test restarts Wanaku Server and checks that the registry is restored. This test does that in builtin
-mode. In existing mode, the plan must not restart the server, so the test prints `SKIP`.
+This test checks registry restore in builtin mode. In existing mode, the test prints `SKIP`.
 
 The test stops the server with `SIGTERM`, starts it again with the same `WANAKU_PERSIST_PATH`, and checks that the
-forward is restored from `registry.json`. The server does not persist discovered tools. At startup, it discovers the
-tools of the forward again from the fixture, so the fixture must keep running.
+forward is restored from `registry.json`. The snapshot keeps the API forward and omits its enabled discovered tools.
+At startup, Wanaku discovers the tools of the forward again from the fixture, so the fixture must keep running.
 
 ```bash run
 if [ "${MCP_CREATED_SERVER:-false}" != true ]; then
@@ -968,6 +967,12 @@ else
     || echo "FAIL [6.2]: registry.json missing in ${WANAKU_SERVER_DATA_DIR}"
   kill -TERM "${WANAKU_SERVER_PID}" 2>/dev/null || true
   wait "${WANAKU_SERVER_PID}" 2>/dev/null || true
+  jq -e --arg forward "${TEST_MCP_FORWARD}" '
+    any(.forwards[]; .name == $forward and .static == false)
+    and all(.tools[]; .forwardId != $forward or .enabled == false)
+  ' "${WANAKU_SERVER_DATA_DIR}/registry.json" > /dev/null \
+    && echo "PASS [6.2]: snapshot keeps the API forward and omits enabled discovered tools" \
+    || echo "FAIL [6.2]: unexpected forward or tool data in the snapshot"
   WANAKU_MGMT_LISTEN="0.0.0.0:${WANAKU_SERVER_MGMT_PORT}" \
   WANAKU_PERSIST_BACKEND=file WANAKU_PERSIST_PATH="${WANAKU_SERVER_DATA_DIR}" \
     "${WANAKU_SERVER_BIN}" --wanaku-config "${WANAKU_SERVER_CONFIG}" \
@@ -1003,6 +1008,7 @@ fi
 **Expected result:**
 
 - In builtin mode, the output includes `PASS [6.2]: registry.json written`.
+- In builtin mode, the output includes `PASS [6.2]: snapshot keeps the API forward and omits enabled discovered tools`.
 - In builtin mode, the output includes `PASS [6.2]: server ready after restart`.
 - In builtin mode, the output includes `PASS [6.2]: forward restored after restart`.
 - In builtin mode, the output includes `PASS [6.2]: tools served again after restart`.
