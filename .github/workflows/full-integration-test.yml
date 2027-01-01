@@ -317,7 +317,8 @@ jobs:
           tar -xzf onnxruntime.tgz
 
           if grep -Fq '"/patronus/downloads"' "$source_dir/features/evaluator/src/routes.rs" &&
-              test -f "$source_dir/features/evaluator/src/engines/patronus/install.rs"; then
+              { test -f "$source_dir/features/evaluator/src/engines/patronus/runtime/install.rs" ||
+                test -f "$source_dir/features/evaluator/src/engines/patronus/install.rs"; }; then
             echo "PATRONUS_INSTALL_CAPABLE=true" >> "$GITHUB_ENV"
           fi
 

@@ -149,6 +149,37 @@ class PatronusEvaluatorITCase extends GovernanceTestBase {
         }
     }
 
+    @Test
+    void rejectsActivationWhenLastTokenizerByteChanged() throws Exception {
+        Path wolfAssets = requiredPath("PATRONUS_WOLF_DIR");
+        Path changedAssets = Files.createDirectory(temporaryDirectory.resolve("changed-wolf"));
+        Files.createSymbolicLink(changedAssets.resolve("model.onnx"), wolfAssets.resolve("model.onnx"));
+        Path tokenizer = Files.copy(wolfAssets.resolve("tokenizer.json"), changedAssets.resolve("tokenizer.json"));
+        // The size stays correct, so only the digest of the complete file can find the change.
+        PatronusArtifacts.changeLastByte(tokenizer);
+        assertThat(Files.size(tokenizer)).isEqualTo(Files.size(wolfAssets.resolve("tokenizer.json")));
+        Path processor = temporaryDirectory.resolve("classification.wat");
+        try (var fixture = PatronusEvaluatorITCase.class.getResourceAsStream("/patronus/classification.wat")) {
+            assertThat(fixture).as("Patronus classification processor fixture").isNotNull();
+            Files.copy(fixture, processor);
+        }
+        startGovernedServer(
+                GovernancePolicies.policy(), GovernancePolicies.posture("enforce", "allow", "deny", "basic", null));
+
+        EvaluatorClient evaluators = new EvaluatorClient(server.getBaseUrl(), null);
+        ObjectNode config = MAPPER.createObjectNode();
+        addEvaluator(config.putArray("evaluators").addObject(), WOLF, changedAssets, processor);
+        EvaluatorResponse response = evaluators.updateEvaluators(config.toString(), Duration.ofMinutes(2));
+
+        assertThat(response.statusCode())
+                .as("Activate Wolf with a changed tokenizer: %s", response.body())
+                .isEqualTo(422);
+        JsonNode rejected = evaluators.listRevisions().get(0);
+        assertRejectedRevision(rejected, "artifact identity mismatch");
+        // The unchanged model passes verification first, so the error must name the tokenizer.
+        assertRejectedRevision(rejected, "tokenizer.json");
+    }
+
     private static Path requiredPath(String variable) {
         String value = System.getenv(variable);
         assertThat(value).as(variable).isNotBlank();

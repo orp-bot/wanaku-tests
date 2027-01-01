@@ -1,8 +1,10 @@
-"""Require the Patronus installer scenario to execute successfully."""
+"""Require every Patronus installer scenario to execute successfully."""
 
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+EXPECTED_SCENARIOS = 4
 
 
 def main():
@@ -12,13 +14,18 @@ def main():
         return 1
 
     cases = ET.parse(reports[0]).findall("testcase")
-    if len(cases) != 1:
-        print(f"::error::Patronus installer: expected one scenario, found {len(cases)}")
+    if len(cases) != EXPECTED_SCENARIOS:
+        print(f"::error::Patronus installer: expected {EXPECTED_SCENARIOS} scenarios, found {len(cases)}")
         return 1
-    if any(cases[0].find(outcome) is not None for outcome in ("skipped", "failure", "error")):
-        print("::error::Patronus installer scenario did not pass")
+    not_passed = [
+        case.get("name")
+        for case in cases
+        if any(case.find(outcome) is not None for outcome in ("skipped", "failure", "error"))
+    ]
+    if not_passed:
+        print(f"::error::Patronus installer scenarios did not pass: {', '.join(not_passed)}")
         return 1
-    print("Patronus installer scenario passed")
+    print("Patronus installer scenarios passed")
     return 0
 
 

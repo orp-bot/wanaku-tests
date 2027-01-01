@@ -77,6 +77,24 @@ mvn verify -pl governance-tests -am -Dit.test='WasmToolHandlerITCase' -Dfailsafe
 These scenarios skip on older servers that do not expose the handler management API. On source builds with the
 handler feature, CI requires every scenario to run and pass.
 
+## Patronus tests
+
+`PatronusEvaluatorITCase` and `PatronusInstallerITCase` use the real Patronus models and ONNX Runtime. They check the
+classification, the router installer, and the SHA-256 verification of the model files. For the verification, the tests
+change the content of a file and keep its size. The server must then reject the file.
+
+The `full-integration-test` workflow downloads the files and sets these environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `PATRONUS_WOLF_DIR`, `PATRONUS_TIGER_DIR` | The directories with the `model.onnx` and `tokenizer.json` of each model |
+| `ORT_DYLIB_PATH` | The ONNX Runtime library |
+| `PATRONUS_INSTALL_CAPABLE` | `true` when the Wanaku source has the installer |
+
+`PatronusEvaluatorITCase` skips without `PATRONUS_WOLF_DIR`. `PatronusInstallerITCase` skips when
+`PATRONUS_INSTALL_CAPABLE` is not `true`. When `PATRONUS_INSTALL_CAPABLE` is `true`, CI requires every
+`PatronusInstallerITCase` scenario to run and pass.
+
 ## Run the evaluator metadata tests
 
 `EvaluatorMetadataITCase` registers a WAT evaluator processor that calls `response.set-metadata` with one key. A
